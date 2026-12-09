@@ -20,16 +20,50 @@ export function matchesIdentity(a, b) {
   return !!a && !!b && a.canonical === b.canonical && a.device === b.device && a.inode === b.inode
 }
 
-// Like the DSH session file API, resolve cwd from the live header first and
-// the stored header only when the Session is not loaded. Never use a path
-// supplied by the client, a registry membership, or the profile as a fallback.
-export async function sessionRoot(ctx, sessionId) {
-  const live = ctx.sessions.get(sessionId)?.header
-  const stored = live === undefined ? await ctx.get('sessionPersistence')?.stat(sessionId) : undefined
-  const root = (live ?? stored?.header)?.cwd
-  if (typeof root !== 'string' || !path.isAbsolute(root)) return
+function absolute(value) {
+  return typeof value === 'string' && path.isAbsolute(value)
+}
+
+// The header describes project membership, not the current local checkout on
+// hosts with the working-directory environment API. Never accept client paths
+// or silently open a different checkout when the active directory is unknown.
+export async function sessionRoot(ctx, sessionId, signal) {
+  const live = ctx.sessions.get(sessionId)
+  const directories = ctx.get('workingDirectory')
+  let origin
+  let root
+  if (typeof directories?.get === 'function' && typeof directories.environment === 'function') {
+    if (live !== undefined) {
+      if (directories.environment(live) != null) return
+      origin = live.header.cwd
+      root = directories.get(live)
+    } else {
+      const query = ctx.get('sessionQuery')
+      if (typeof query?.observeSession !== 'function') return
+      try {
+        // Read one exact durable projection; do not resume a stopped Session
+        // or rely on a potentially stale cache row for a launch decision.
+        using observed = await query.observeSession(sessionId, { signal, projectionMode: 'all' })
+        const values = observed.projections?.values
+        if (values?.workingDirectoryEnvironment !== null) return
+        origin = observed.header.cwd
+        root = values.workingDirectory
+      } catch (error) {
+        if (error?.code === 'SESSION_QUERY_SESSION_NOT_FOUND') return
+        throw error
+      }
+    }
+  } else {
+    // Legacy hosts keep the exact live-header then persisted-header behavior.
+    const header = live?.header ?? (await ctx.get('sessionPersistence')?.stat(sessionId))?.header
+    root = origin = header?.cwd
+  }
+  if (!absolute(root) || !absolute(origin)) return
   try {
-    return await identify(root, 'directory')
+    const identity = await identify(root, 'directory')
+    if (!identity) return
+    const originalRoot = origin === root ? identity.canonical : await realpath(origin).catch(() => origin)
+    return { ...identity, originalRoot }
   } catch { /* missing or inaccessible cwd */ }
 }
 

@@ -8,7 +8,8 @@ export function inside(root, target) {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
 }
 
-export async function resolveVSCode(root, env, platform = process.platform) {
+export async function resolveVSCode(root, env, platform = process.platform, originalRoot = root) {
+  const inCheckout = file => inside(root, file) || inside(originalRoot, file)
   const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(dir => path.isAbsolute(dir))
   const candidate = (parent, ...parts) => path.isAbsolute(parent ?? '') ? path.join(parent, ...parts) : undefined
   // Windows' code.cmd is deliberately not executed; .cmd requires a shell.
@@ -25,10 +26,10 @@ export async function resolveVSCode(root, env, platform = process.platform) {
     ...dirs.map(dir => path.join(dir, 'code')),
   ]
   for (const file of candidates) {
-    if (!file || inside(root, file)) continue
+    if (!file || inCheckout(file)) continue
     try {
       const exe = await realpath(file)
-      if (inside(root, exe) || !(await stat(exe)).isFile()) continue
+      if (inCheckout(exe) || !(await stat(exe)).isFile()) continue
       await access(exe, constants.X_OK)
       return exe
     } catch { /* not installed here */ }

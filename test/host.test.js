@@ -331,3 +331,79 @@ test('changing a live session cwd invalidates already-listed file IDs', async t 
     { status: 409, body: { code: 'file-unavailable' } })
   assert.deepEqual(hits, [])
 })
+
+test('a host move switches listing and both launch actions, invalidating the old file offer', async t => {
+  const { root, outside, hits } = await fixture(t)
+  const session = { header: { cwd: root } }
+  let active = root
+  const dirs = { get: () => active, environment: () => undefined }
+  const ctx = { sessions: { get: () => session }, get: key => key === 'workingDirectory' ? dirs : undefined }
+  const handlers = createHandlers({
+    resolveRoot: id => sessionRoot(ctx, id), env: {},
+    resolveEditor: async () => '/trusted/code',
+    launch: async (_editor, target) => { hits.push(target) },
+  })
+  const request = { sessionId: 'fixture' }
+  await writeFile(path.join(root, 'A.code-workspace'), '{}')
+  await writeFile(path.join(outside, 'B.code-workspace'), '{}')
+  const before = await call(handlers, 'list', request)
+  assert.deepEqual(before.body.files.map(file => file.label), ['A.code-workspace'])
+  active = outside
+  const old = await call(handlers, 'open', { ...request, fileId: before.body.files[0].id })
+  assert.deepEqual(old, { status: 409, body: { code: 'file-unavailable' } })
+  const after = await call(handlers, 'list', request)
+  assert.deepEqual(after.body.files.map(file => file.label), ['B.code-workspace'])
+  assert.equal((await call(handlers, 'open', request)).status, 200)
+  assert.equal((await call(handlers, 'open', { ...request, fileId: after.body.files[0].id })).status, 200)
+  assert.deepEqual(hits, [outside, path.join(outside, 'B.code-workspace')])
+})
+
+test('an exact cold observation supplies the active worktree; unresolved or non-local directories do not fall back', async t => {
+  const { root, outside } = await fixture(t)
+  const session = { header: { cwd: root } }
+  const dirs = { get: () => outside, environment: () => ({ id: 'remote', cwd: '/non-local' }) }
+  let live
+  let releases = 0
+  let values = { workingDirectory: outside, workingDirectoryEnvironment: null }
+  const query = {
+    observeSession: async () => ({
+      header: session.header,
+      projections: { values },
+      [Symbol.dispose]() { releases++ },
+    }),
+  }
+  const ctx = {
+    sessions: { get: () => live },
+    get: key => ({ workingDirectory: dirs, sessionQuery: query })[key],
+  }
+  assert.equal((await sessionRoot(ctx, 'fixture')).canonical, outside)
+  values = { workingDirectory: root, workingDirectoryEnvironment: { id: 'remote', cwd: root } }
+  assert.equal(await sessionRoot(ctx, 'fixture'), undefined)
+  values = { workingDirectory: root }
+  assert.equal(await sessionRoot(ctx, 'fixture'), undefined)
+  assert.equal(releases, 3)
+  live = session
+  assert.equal(await sessionRoot(ctx, 'fixture'), undefined)
+  dirs.environment = () => undefined
+  dirs.get = () => path.join(outside, 'missing')
+  assert.equal(await sessionRoot(ctx, 'fixture'), undefined)
+  assert.equal(releases, 3)
+})
+
+test('a legacy cold session keeps its persisted header directory without new host services', async t => {
+  const { root } = await fixture(t)
+  const ctx = {
+    sessions: { get: () => undefined },
+    get: key => key === 'sessionPersistence' ? { stat: async () => ({ header: { cwd: root } }) } : undefined,
+  }
+  assert.equal((await sessionRoot(ctx, 'legacy')).canonical, root)
+})
+
+test('a moved session still rejects an editor binary under its original checkout', { skip: process.platform === 'win32' }, async t => {
+  const { dir, root, outside } = await fixture(t)
+  const bin = path.join(dir, 'trusted')
+  await mkdir(bin)
+  for (const folder of [root, outside, bin]) await writeFile(path.join(folder, 'code'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const executable = await resolveVSCode(outside, { PATH: [root, outside, bin].join(path.delimiter) }, 'linux', root)
+  assert.equal(executable, path.join(bin, 'code'))
+})
