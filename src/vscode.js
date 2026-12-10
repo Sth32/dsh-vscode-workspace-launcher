@@ -42,9 +42,11 @@ export function launchVSCode(executable, target, env, spawnProcess = spawn) {
   // switched to the workspace. Don't inherit the Electron Host's Node mode.
   const safeEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
     !['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'NODE_PATH'].includes(name.toUpperCase())))
+  // On Windows, Code.exe is a GUI app: windowsHide also passes SW_HIDE
+  // to its first window. Keep VS Code's normal window placement and reuse.
   return new Promise((resolve, reject) => {
     const child = spawnProcess(executable, [target], {
-      shell: false, detached: true, stdio: 'ignore', env: safeEnv, windowsHide: true,
+      shell: false, detached: true, stdio: 'ignore', env: safeEnv, windowsHide: false,
     })
     child.once('error', reject)
     child.once('spawn', () => { child.unref(); resolve() })

@@ -123,7 +123,7 @@ test('launch uses one literal argv path, never a shell, and drops Electron boot 
   })
   await launch
   assert.deepEqual(captured, ['/absolute/code', [target], {
-    shell: false, detached: true, stdio: 'ignore', env: { PATH: '/usr/bin' }, windowsHide: true,
+    shell: false, detached: true, stdio: 'ignore', env: { PATH: '/usr/bin' }, windowsHide: false,
   }])
   assert.ok(unref)
 })
