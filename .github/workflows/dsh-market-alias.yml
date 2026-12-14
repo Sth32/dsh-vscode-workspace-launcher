@@ -1,0 +1,32 @@
+name: Add verified stable market alias
+on:
+  push:
+    branches: [dsh-release-v017-20261214]
+    paths: ['.github/workflows/dsh-market-alias.yml']
+permissions:
+  contents: read
+concurrency:
+  group: dsh-launcher-market-alias-v0.1.7
+  cancel-in-progress: false
+jobs:
+  attach:
+    if: github.repository == 'Sth32/dsh-vscode-workspace-launcher'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Attach the identical artifact without replacing existing files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s  %s\n' 'fc000d607b1af636b2e97c72c441fdcb8326172e13c793e6596a3fde11554741' '.github/dsh-release-assets/dsh-vscode-workspace-launcher-0.1.7.tgz' | sha256sum -c -
+          public_tag=$(gh release view --repo 'Sth32/dsh-vscode-workspace-launcher' --json tagName,isDraft,isPrerelease --jq 'select(.isDraft==false and .isPrerelease==false) | .tagName')
+          test "$public_tag" = 'v0.1.7'
+          dest="$RUNNER_TEMP/dsh-vscode-workspace-launcher.tgz"
+          cp '.github/dsh-release-assets/dsh-vscode-workspace-launcher-0.1.7.tgz' "$dest"
+          gh release upload 'v0.1.7' "$dest" --repo 'Sth32/dsh-vscode-workspace-launcher'
+          gh release view 'v0.1.7' --repo 'Sth32/dsh-vscode-workspace-launcher' --json assets --jq '.assets[].name' | grep -Fx 'dsh-vscode-workspace-launcher.tgz'
