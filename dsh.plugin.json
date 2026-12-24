@@ -1,6 +1,6 @@
 {
   "id": "dsh-external/dsh-vscode-workspace-launcher",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Open VS Code workspace files from the session header menu.",
   "main": "./src/index.js",
   "engines": {

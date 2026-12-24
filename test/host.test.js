@@ -390,6 +390,37 @@ test('an exact cold observation supplies the active worktree; unresolved or non-
   assert.equal(releases, 3)
 })
 
+// Hosts using the renamed execution-host accessor also use the matching projection.
+test('new host accessor follows an active checkout and refuses a non-local host', async t => {
+  const { root, outside } = await fixture(t)
+  const live = { header: { cwd: root } }
+  let selected
+  const ctx = { sessions: { get: () => live }, get: key => key === 'workingDirectory'
+    ? { get: () => outside, host: () => selected } : undefined }
+  const active = await sessionRoot(ctx, 'session')
+  assert.equal(active?.canonical, outside)
+  assert.equal(active?.originalRoot, root)
+  selected = { id: 'fixture-host', cwd: outside }
+  assert.equal(await sessionRoot(ctx, 'session'), undefined)
+})
+
+test('new cold projections follow the current checkout, missing or non-local never falls back to the header', async t => {
+  const { root, outside } = await fixture(t)
+  let released = 0
+  let values = { workingDirectory: outside, workingDirectoryHost: null }
+  const ctx = { sessions: { get: () => undefined }, get: key => ({
+    workingDirectory: { get() {}, host() {} },
+    sessionQuery: { observeSession: async () => ({ header: { cwd: root }, projections: { values }, [Symbol.dispose]() { released++ } }) },
+    sessionPersistence: { stat: async () => ({ header: { cwd: root } }) },
+  })[key] }
+  assert.equal((await sessionRoot(ctx, 'session'))?.canonical, outside)
+  values = { workingDirectory: outside, workingDirectoryHost: { id: 'fixture-host', cwd: outside } }
+  assert.equal(await sessionRoot(ctx, 'session'), undefined)
+  values = { workingDirectory: outside, workingDirectoryEnvironment: null }
+  assert.equal(await sessionRoot(ctx, 'session'), undefined)
+  assert.equal(released, 3)
+})
+
 test('a legacy cold session keeps its persisted header directory without new host services', async t => {
   const { root } = await fixture(t)
   const ctx = {

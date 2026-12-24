@@ -32,9 +32,14 @@ export async function sessionRoot(ctx, sessionId, signal) {
   const directories = ctx.get('workingDirectory')
   let origin
   let root
-  if (typeof directories?.get === 'function' && typeof directories.environment === 'function') {
+  // Detect the execution-host API by capability, not a host version string.
+  // The accessor and the durable projection were renamed together.
+  const hostKey = typeof directories?.host === 'function' ? 'workingDirectoryHost'
+    : typeof directories?.environment === 'function' ? 'workingDirectoryEnvironment' : undefined
+  if (typeof directories?.get === 'function' && hostKey) {
     if (live !== undefined) {
-      if (directories.environment(live) != null) return
+      const host = hostKey === 'workingDirectoryHost' ? directories.host(live) : directories.environment(live)
+      if (host != null) return
       origin = live.header.cwd
       root = directories.get(live)
     } else {
@@ -45,7 +50,7 @@ export async function sessionRoot(ctx, sessionId, signal) {
         // or rely on a potentially stale cache row for a launch decision.
         using observed = await query.observeSession(sessionId, { signal, projectionMode: 'all' })
         const values = observed.projections?.values
-        if (values?.workingDirectoryEnvironment !== null) return
+        if (values?.[hostKey] !== null) return
         origin = observed.header.cwd
         root = values.workingDirectory
       } catch (error) {
